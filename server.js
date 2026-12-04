@@ -421,8 +421,7 @@ async function subscribeNewsletter(body, response) {
         throw error;
     }
 
-    const emailHash = crypto.createHash('sha256').update(email).digest('hex');
-    await sendNewsletterWelcomeEmail(email, emailHash);
+    await sendNewsletterWelcomeEmail(email, crypto.randomUUID());
     sendJson(response, 200, { success: true, emailSent: true });
 }
 

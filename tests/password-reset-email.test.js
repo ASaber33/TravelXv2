@@ -62,21 +62,23 @@ test('reports provider rejection without returning a reset link', async () => {
     }
 });
 
-test('sends a TravelX newsletter welcome email with a stable idempotency key', async () => {
+test('allows repeated TravelX welcome emails with a unique idempotency key per request', async () => {
     process.env.RESEND_API_KEY = 'test-api-key';
     process.env.EMAIL_FROM = 'TravelX <reset@example.com>';
     process.env.APP_BASE_URL = 'https://travelx.example.com';
-    let request;
+    const requests = [];
     global.fetch = async (url, options) => {
-        request = { url, options };
+        requests.push({ url, options });
         return { ok: true, status: 200 };
     };
 
     try {
-        await sendNewsletterWelcomeEmail('reader@example.com', 'hashed-email');
-        assert.equal(request.url, 'https://api.resend.com/emails');
-        assert.equal(request.options.headers['Idempotency-Key'], 'newsletter-welcome/hashed-email');
-        const email = JSON.parse(request.options.body);
+        await sendNewsletterWelcomeEmail('reader@example.com', 'request-one');
+        await sendNewsletterWelcomeEmail('reader@example.com', 'request-two');
+        assert.equal(requests[0].url, 'https://api.resend.com/emails');
+        assert.equal(requests[0].options.headers['Idempotency-Key'], 'newsletter-welcome/request-one');
+        assert.equal(requests[1].options.headers['Idempotency-Key'], 'newsletter-welcome/request-two');
+        const email = JSON.parse(requests[0].options.body);
         assert.deepEqual(email.to, ['reader@example.com']);
         assert.equal(email.subject, 'Welcome to TravelX');
         assert.match(email.text, /Thanks for subscribing/);

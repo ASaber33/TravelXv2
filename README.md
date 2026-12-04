@@ -48,4 +48,6 @@ has a dedicated `travelxv2` branch for this deployment.
 Password reset links expire after 30 minutes. The local demo server continues
 to show a reset link on the page instead of sending email. Hosted newsletter
 subscriptions are stored in `public.newsletter_subscribers` and use the same
-Resend environment variables to send a thank-you email.
+Resend environment variables to send a thank-you email on each signup
+submission. To send to all subscriber addresses, verify a domain in Resend and
+use a sender address on that domain; `onboarding@resend.dev` is test-only.

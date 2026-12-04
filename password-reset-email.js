@@ -87,7 +87,7 @@ async function sendPasswordResetEmail(email, token) {
     });
 }
 
-async function sendNewsletterWelcomeEmail(email, emailHash) {
+async function sendNewsletterWelcomeEmail(email, requestId) {
     await sendEmail({
         to: email,
         subject: 'Welcome to TravelX',
@@ -103,7 +103,7 @@ async function sendNewsletterWelcomeEmail(email, emailHash) {
             '',
             'We’re glad you’re here.'
         ].join('\n'),
-        idempotencyKey: `newsletter-welcome/${emailHash}`,
+        idempotencyKey: `newsletter-welcome/${requestId}`,
         description: 'newsletter welcome'
     });
 }
