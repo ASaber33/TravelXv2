@@ -1760,6 +1760,10 @@ body.dark.account-shell .globe-side-legend .globe-legend {
     color: #a83e37
 }
 
+.auth-screen .auth-page .form-box > p.is-error {
+    color: #ff9c91
+}
+
 .toast {
     background: #28784f
 }
