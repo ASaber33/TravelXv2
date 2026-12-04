@@ -1,6 +1,10 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { PasswordResetEmailError, sendPasswordResetEmail } = require('../password-reset-email');
+const {
+    EmailDeliveryError,
+    sendNewsletterWelcomeEmail,
+    sendPasswordResetEmail
+} = require('../password-reset-email');
 
 const configKeys = ['RESEND_API_KEY', 'EMAIL_FROM', 'APP_BASE_URL'];
 const originalConfig = Object.fromEntries(configKeys.map(key => [key, process.env[key]]));
@@ -11,7 +15,7 @@ test('requires email provider and app URL configuration', async () => {
 
     await assert.rejects(
         sendPasswordResetEmail('user@example.com', 'reset-token'),
-        error => error instanceof PasswordResetEmailError && error.status === 503
+        error => error instanceof EmailDeliveryError && error.status === 503
     );
 });
 
@@ -50,10 +54,34 @@ test('reports provider rejection without returning a reset link', async () => {
     try {
         await assert.rejects(
             sendPasswordResetEmail('user@example.com', 'reset-token'),
-            error => error instanceof PasswordResetEmailError && error.status === 502
+            error => error instanceof EmailDeliveryError && error.status === 502
         );
     } finally {
         console.error = originalConsoleError;
+        global.fetch = originalFetch;
+    }
+});
+
+test('sends a TravelX newsletter welcome email with a stable idempotency key', async () => {
+    process.env.RESEND_API_KEY = 'test-api-key';
+    process.env.EMAIL_FROM = 'TravelX <reset@example.com>';
+    process.env.APP_BASE_URL = 'https://travelx.example.com';
+    let request;
+    global.fetch = async (url, options) => {
+        request = { url, options };
+        return { ok: true, status: 200 };
+    };
+
+    try {
+        await sendNewsletterWelcomeEmail('reader@example.com', 'hashed-email');
+        assert.equal(request.url, 'https://api.resend.com/emails');
+        assert.equal(request.options.headers['Idempotency-Key'], 'newsletter-welcome/hashed-email');
+        const email = JSON.parse(request.options.body);
+        assert.deepEqual(email.to, ['reader@example.com']);
+        assert.equal(email.subject, 'Welcome to TravelX');
+        assert.match(email.text, /Thanks for subscribing/);
+        assert.match(email.html, /Welcome to TravelX/);
+    } finally {
         global.fetch = originalFetch;
     }
 });

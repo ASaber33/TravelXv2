@@ -1,6 +1,6 @@
 const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
 
-class PasswordResetEmailError extends Error {
+class EmailDeliveryError extends Error {
     constructor(status, message) {
         super(message);
         this.status = status;
@@ -13,9 +13,9 @@ function getEmailConfiguration() {
     const appBaseUrl = process.env.APP_BASE_URL;
 
     if (!apiKey || !from || !appBaseUrl) {
-        throw new PasswordResetEmailError(
+        throw new EmailDeliveryError(
             503,
-            'Password reset email delivery is not configured. Add RESEND_API_KEY, EMAIL_FROM, and APP_BASE_URL to the Vercel project.'
+            'Email delivery is not configured. Add RESEND_API_KEY, EMAIL_FROM, and APP_BASE_URL to the Vercel project.'
         );
     }
 
@@ -23,37 +23,22 @@ function getEmailConfiguration() {
     try {
         appUrl = new URL(appBaseUrl);
     } catch {
-        throw new PasswordResetEmailError(503, 'Password reset email configuration is invalid.');
+        throw new EmailDeliveryError(503, 'Email delivery configuration is invalid.');
     }
 
     if (appUrl.protocol !== 'https:') {
-        throw new PasswordResetEmailError(503, 'APP_BASE_URL must use HTTPS.');
+        throw new EmailDeliveryError(503, 'APP_BASE_URL must use HTTPS.');
     }
 
     return { apiKey, from, appUrl };
 }
 
-function validatePasswordResetEmailConfig() {
+function validateEmailConfiguration() {
     getEmailConfiguration();
 }
 
-async function sendPasswordResetEmail(email, token) {
-    const { apiKey, from, appUrl } = getEmailConfiguration();
-    const resetUrl = new URL('/Front-end/pages/reset-password.html', appUrl);
-    resetUrl.searchParams.set('token', token);
-
-    const text = [
-        'We received a request to reset your TravelX password.',
-        '',
-        `Use this link within 30 minutes: ${resetUrl.href}`,
-        '',
-        'If you did not request this, you can ignore this email.'
-    ].join('\n');
-    const html = [
-        '<p>We received a request to reset your TravelX password.</p>',
-        `<p><a href="${resetUrl.href}">Reset your password</a></p>`,
-        '<p>This link expires in 30 minutes. If you did not request this, you can ignore this email.</p>'
-    ].join('');
+async function sendEmail({ to, subject, html, text, idempotencyKey, description }) {
+    const { apiKey, from } = getEmailConfiguration();
 
     let response;
     try {
@@ -62,29 +47,70 @@ async function sendPasswordResetEmail(email, token) {
             headers: {
                 Authorization: `Bearer ${apiKey}`,
                 'Content-Type': 'application/json',
-                'Idempotency-Key': token
+                'Idempotency-Key': idempotencyKey
             },
-            body: JSON.stringify({
-                from,
-                to: [email],
-                subject: 'Reset your TravelX password',
-                html,
-                text
-            })
+            body: JSON.stringify({ from, to: [to], subject, html, text })
         });
     } catch (error) {
-        console.error('Resend password reset request failed:', error.message);
-        throw new PasswordResetEmailError(502, 'Could not send the password reset email. Please try again later.');
+        console.error(`Resend ${description} email request failed:`, error.message);
+        throw new EmailDeliveryError(502, `Could not send the ${description} email. Please try again later.`);
     }
 
     if (!response.ok) {
-        console.error(`Resend password reset request returned HTTP ${response.status}.`);
-        throw new PasswordResetEmailError(502, 'Could not send the password reset email. Please try again later.');
+        console.error(`Resend ${description} email request returned HTTP ${response.status}.`);
+        throw new EmailDeliveryError(502, `Could not send the ${description} email. Please try again later.`);
     }
 }
 
+async function sendPasswordResetEmail(email, token) {
+    const { appUrl } = getEmailConfiguration();
+    const resetUrl = new URL('/Front-end/pages/reset-password.html', appUrl);
+    resetUrl.searchParams.set('token', token);
+
+    await sendEmail({
+        to: email,
+        subject: 'Reset your TravelX password',
+        html: [
+            '<p>We received a request to reset your TravelX password.</p>',
+            `<p><a href="${resetUrl.href}">Reset your password</a></p>`,
+            '<p>This link expires in 30 minutes. If you did not request this, you can ignore this email.</p>'
+        ].join(''),
+        text: [
+            'We received a request to reset your TravelX password.',
+            '',
+            `Use this link within 30 minutes: ${resetUrl.href}`,
+            '',
+            'If you did not request this, you can ignore this email.'
+        ].join('\n'),
+        idempotencyKey: token,
+        description: 'password reset'
+    });
+}
+
+async function sendNewsletterWelcomeEmail(email, emailHash) {
+    await sendEmail({
+        to: email,
+        subject: 'Welcome to TravelX',
+        html: [
+            '<h1>Welcome to TravelX</h1>',
+            '<p>Thanks for subscribing. We’ll send you thoughtful travel inspiration, exclusive journeys, and carefully selected experiences.</p>',
+            '<p>We’re glad you’re here.</p>'
+        ].join(''),
+        text: [
+            'Welcome to TravelX!',
+            '',
+            'Thanks for subscribing. We’ll send you thoughtful travel inspiration, exclusive journeys, and carefully selected experiences.',
+            '',
+            'We’re glad you’re here.'
+        ].join('\n'),
+        idempotencyKey: `newsletter-welcome/${emailHash}`,
+        description: 'newsletter welcome'
+    });
+}
+
 module.exports = {
-    PasswordResetEmailError,
+    EmailDeliveryError,
     sendPasswordResetEmail,
-    validatePasswordResetEmailConfig
+    sendNewsletterWelcomeEmail,
+    validateEmailConfiguration
 };

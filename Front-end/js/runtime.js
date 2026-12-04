@@ -173,7 +173,25 @@ export async function updateAccountProfile(profile) {
         return account;
     });
 }
-export async function subscribeNewsletter(email){const value=String(email||'').trim().toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))throw new Error('Enter a valid email address.');local(data=>{data.newsletter||=[];if(!data.newsletter.some(item=>(typeof item==='string'?item:item.email)===value))data.newsletter.push({email:value,subscribedAt:new Date().toISOString()});});}
+export async function subscribeNewsletter(email) {
+    const value = String(email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) || value.length > 254) {
+        throw new Error('Enter a valid email address.');
+    }
+
+    const isLocalDevelopment = ['localhost', '127.0.0.1'].includes(location.hostname);
+    const result = isLocalDevelopment
+        ? { success: true, localOnly: true }
+        : await apiRequest('/api/newsletter/subscribe', { email: value });
+
+    local(data => {
+        data.newsletter ||= [];
+        if (!data.newsletter.some(item => (typeof item === 'string' ? item : item.email) === value)) {
+            data.newsletter.push({ email: value, subscribedAt: new Date().toISOString() });
+        }
+    });
+    return result;
+}
 export async function bootstrapTravelX() {
     const name = location.pathname.split('/').pop();
     let user = currentUser();

@@ -407,7 +407,28 @@ function bindLanding() {
         location.href = page('search-results.html', '?' + new URLSearchParams(searchData));
     });
     $$('.place-favorite').forEach(b => { const id = b.dataset.fav; const paint = () => { const yes = read().favorites.includes(id); b.textContent = yes ? '♥' : '♡'; b.setAttribute('aria-pressed', String(yes)) }; paint(); b.addEventListener('click', async () => { const saved = !read().favorites.includes(id); try { await saveFavorite(id, saved); paint(); toast(saved ? 'Saved to favourites.' : 'Removed from favourites.') } catch (error) { toast(error.message,'error') } }) });
-    $$('.landing-newsletter').forEach(f => f.addEventListener('submit', async e => { e.preventDefault(); const feedback = f.parentElement.querySelector('.newsletter-feedback'), button = f.querySelector('button'), email = String(new FormData(f).get('email') || '').trim().toLowerCase(); button.disabled = true; feedback.classList.remove('is-success', 'is-error'); feedback.textContent = 'Saving your subscription…'; try { await subscribeNewsletter(email); feedback.textContent = 'Thank you — your subscription has been saved.'; feedback.classList.add('is-success'); f.reset() } catch (error) { feedback.textContent = error.message; feedback.classList.add('is-error') } finally { button.disabled = false } }));
+    $$('.landing-newsletter').forEach(f => f.addEventListener('submit', async e => {
+        e.preventDefault();
+        const feedback = f.parentElement.querySelector('.newsletter-feedback');
+        const button = f.querySelector('button');
+        const email = String(new FormData(f).get('email') || '').trim().toLowerCase();
+        button.disabled = true;
+        feedback.classList.remove('is-success', 'is-error');
+        feedback.textContent = 'Saving your subscription…';
+        try {
+            const result = await subscribeNewsletter(email);
+            feedback.textContent = result.emailSent
+                ? 'Thanks for subscribing! Check your inbox for a welcome email from TravelX.'
+                : 'Thank you — your subscription has been saved locally.';
+            feedback.classList.add('is-success');
+            f.reset();
+        } catch (error) {
+            feedback.textContent = error.message;
+            feedback.classList.add('is-error');
+        } finally {
+            button.disabled = false;
+        }
+    }));
     one('.back-top').addEventListener('click', () => window.scrollTo({
         top: 0,
         behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'

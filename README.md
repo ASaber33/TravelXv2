@@ -16,7 +16,7 @@ The Node server exposes the local authentication API and serves the website. It 
 
 ## Data files
 
-The destination and trip catalogs are read from JSON files in `Front-end/data/`. `users.json` is the writable account store for the local server. Account-dependent data is synchronized to it when the server is running; browser LocalStorage acts as the local UI/session mirror. Newsletter subscriptions and theme preferences remain in LocalStorage.
+The destination and trip catalogs are read from JSON files in `Front-end/data/`. `users.json` is the writable account store for the local server. Account-dependent data is synchronized to it when the server is running; browser LocalStorage acts as the local UI/session mirror. Local newsletter subscriptions and theme preferences remain in LocalStorage.
 
 The local JSON-backed server does not send password-reset emails or process
 payments. The Vercel deployment uses Postgres for account and session storage.
@@ -46,4 +46,6 @@ has a dedicated `travelxv2` branch for this deployment.
      code or share it in chat.
 
 Password reset links expire after 30 minutes. The local demo server continues
-to show a reset link on the page instead of sending email.
+to show a reset link on the page instead of sending email. Hosted newsletter
+subscriptions are stored in `public.newsletter_subscribers` and use the same
+Resend environment variables to send a thank-you email.

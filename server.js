@@ -4,9 +4,10 @@ const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
 const {
-    PasswordResetEmailError,
+    EmailDeliveryError,
+    sendNewsletterWelcomeEmail,
     sendPasswordResetEmail,
-    validatePasswordResetEmailConfig
+    validateEmailConfiguration
 } = require('./password-reset-email');
 
 const ROOT = __dirname;
@@ -355,7 +356,7 @@ async function login(body, response) {
 async function requestPasswordReset(body, response) {
     const email = normalizeEmail(body.email);
     if (!validEmail(email)) throw new HttpError(400, 'Enter a valid email address.');
-    if (DATABASE_ENABLED) validatePasswordResetEmailConfig();
+    if (DATABASE_ENABLED) validateEmailConfiguration();
     const users = await readUsers();
     const userExists = users.some(user => normalizeEmail(user.email) === email);
 
@@ -370,7 +371,7 @@ async function requestPasswordReset(body, response) {
             await sendPasswordResetEmail(email, token);
         } catch (error) {
             await deleteResetToken(token);
-            if (error instanceof PasswordResetEmailError) {
+            if (error instanceof EmailDeliveryError) {
                 throw new HttpError(error.status, error.message);
             }
             throw error;
@@ -386,6 +387,43 @@ async function requestPasswordReset(body, response) {
     const token = crypto.randomBytes(32).toString('hex');
     await saveResetToken(token, { email, expiresAt: Date.now() + RESET_TTL_MS });
     sendJson(response, 200, { token });
+}
+
+async function subscribeNewsletter(body, response) {
+    const email = normalizeEmail(body.email);
+    if (!validEmail(email) || email.length > 254) {
+        throw new HttpError(400, 'Enter a valid email address.');
+    }
+    if (!DATABASE_ENABLED) {
+        sendJson(response, 200, { success: true, localOnly: true });
+        return;
+    }
+
+    const pool = await getDatabasePool();
+    try {
+        await pool.query(
+            `INSERT INTO public.newsletter_subscribers (email, source)
+             VALUES ($1, 'website')
+             ON CONFLICT (lower(email)) DO UPDATE
+             SET is_active = TRUE,
+                 subscribed_at = CASE
+                     WHEN public.newsletter_subscribers.is_active
+                     THEN public.newsletter_subscribers.subscribed_at
+                     ELSE NOW()
+                 END,
+             unsubscribed_at = NULL`,
+            [email]
+        );
+    } catch (error) {
+        if (error.code === '42P01') {
+            throw new HttpError(503, 'Newsletter storage is missing its schema. Run npm run db:migrate.');
+        }
+        throw error;
+    }
+
+    const emailHash = crypto.createHash('sha256').update(email).digest('hex');
+    await sendNewsletterWelcomeEmail(email, emailHash);
+    sendJson(response, 200, { success: true, emailSent: true });
 }
 
 async function resetPassword(body, response) {
@@ -454,6 +492,7 @@ async function handleApi(request, response, pathname) {
     if (pathname === '/api/auth/register') return register(body, response);
     if (pathname === '/api/auth/login') return login(body, response);
     if (pathname === '/api/auth/forgot-password') return requestPasswordReset(body, response);
+    if (pathname === '/api/newsletter/subscribe') return subscribeNewsletter(body, response);
     if (pathname === '/api/auth/reset-password') return resetPassword(body, response);
     if (pathname === '/api/auth/logout') {
         const token = sessionToken(request);
@@ -556,7 +595,7 @@ async function handleRequest(request, response) {
         }
         await serveStatic(request, response, pathname);
     } catch (error) {
-        const status = error instanceof HttpError || error instanceof PasswordResetEmailError ? error.status : 500;
+        const status = error instanceof HttpError || error instanceof EmailDeliveryError ? error.status : 500;
         if (status === 500) console.error('TravelX local server error:', error);
         if (!response.headersSent) sendJson(response, status, { error: status === 500 ? 'The local data server could not complete the request.' : error.message });
         else response.destroy(error);

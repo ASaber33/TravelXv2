@@ -913,9 +913,11 @@ bootstrapTravelX().catch(error => {
             }
             const email = String(new FormData(form).get('email') || '').trim().toLowerCase();
             try {
-                await subscribeNewsletter(email);
+                const result = await subscribeNewsletter(email);
                 form.reset();
-                toast('You’re on the list. Thank you!');
+                toast(result.emailSent
+                    ? 'Thanks for subscribing! Check your inbox for a welcome email from TravelX.'
+                    : 'Your subscription has been saved locally.');
             } catch (error) {
                 toast(error.message, 'error');
             }

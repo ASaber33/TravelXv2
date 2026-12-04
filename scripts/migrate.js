@@ -8,15 +8,17 @@ async function main() {
         throw new Error('Set DATABASE_URL_UNPOOLED to the direct Postgres connection string before running migrations.');
     }
 
-    const migration = await fs.readFile(
-        path.join(__dirname, '..', 'migrations', '001_vercel_auth_state.sql'),
-        'utf8'
-    );
+    const migrationsDirectory = path.join(__dirname, '..', 'migrations');
+    const migrations = (await fs.readdir(migrationsDirectory))
+        .filter(file => /^\d+_.+\.sql$/.test(file))
+        .sort();
     const client = new Client({ connectionString });
     try {
         await client.connect();
-        await client.query(migration);
-        console.log('TravelX auth database migration completed.');
+        for (const migration of migrations) {
+            await client.query(await fs.readFile(path.join(migrationsDirectory, migration), 'utf8'));
+        }
+        console.log(`TravelX database migrations completed (${migrations.length}).`);
     } finally {
         await client.end();
     }
