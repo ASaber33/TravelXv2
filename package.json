@@ -1,8 +1,12 @@
 {
-  "name": "travelx-local",
+  "name": "travelx",
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "db:migrate": "node scripts/migrate.js"
+  },
+  "dependencies": {
+    "pg": "^8.16.3"
   }
 }

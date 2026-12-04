@@ -7,6 +7,7 @@ const path = require('node:path');
 const ROOT = __dirname;
 const USERS_FILE = path.join(ROOT, 'Front-end', 'data', 'users.json');
 const PORT = Number(process.env.PORT) || 3002;
+const DATABASE_ENABLED = process.env.VERCEL === '1' || process.env.TRAVELX_USE_DATABASE === '1';
 const PASSWORD_ITERATIONS = 210000;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const TEMP_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -15,6 +16,7 @@ const MAX_BODY_BYTES = 8 * 1024 * 1024;
 const sessions = new Map();
 const resetTokens = new Map();
 let userWrites = Promise.resolve();
+let databasePool;
 
 class HttpError extends Error {
     constructor(status, message) {
@@ -33,6 +35,10 @@ function sendJson(response, status, value, headers = {}) {
 }
 
 async function readJsonBody(request) {
+    if (request.body && typeof request.body === 'object' && !Buffer.isBuffer(request.body)) {
+        if (Array.isArray(request.body)) throw new HttpError(400, 'A JSON object is required.');
+        return request.body;
+    }
     const chunks = [];
     let size = 0;
     for await (const chunk of request) {
@@ -53,6 +59,22 @@ async function readJsonBody(request) {
 }
 
 async function readUsers() {
+    if (DATABASE_ENABLED) {
+        const pool = await getDatabasePool();
+        let result;
+        try {
+            result = await pool.query(
+                'SELECT users FROM travelxv2_auth_state WHERE singleton = TRUE'
+            );
+        } catch (error) {
+            if (error.code === '42P01') {
+                throw new HttpError(503, 'Login database is missing its schema. Run npm run db:migrate.');
+            }
+            throw error;
+        }
+        if (!result.rows[0]) throw new Error('TravelX database is not initialized; run npm run db:migrate.');
+        return result.rows[0].users;
+    }
     let contents;
     try {
         contents = await fs.readFile(USERS_FILE, 'utf8');
@@ -82,6 +104,9 @@ async function writeUsers(users) {
 
 function updateUsers(update) {
     const operation = userWrites.then(async () => {
+        if (DATABASE_ENABLED) {
+            return updateDatabaseState(async state => update(state.users));
+        }
         const users = await readUsers();
         const result = await update(users);
         await writeUsers(users);
@@ -89,6 +114,91 @@ function updateUsers(update) {
     });
     userWrites = operation.catch(() => {});
     return operation;
+}
+
+function getDatabasePool() {
+    if (!DATABASE_ENABLED) throw new Error('Database storage is not enabled.');
+    if (!process.env.DATABASE_URL) {
+        throw new HttpError(503, 'Login is not configured on Vercel. Add DATABASE_URL to the project environment variables.');
+    }
+    if (!databasePool) {
+        const { Pool } = require('pg');
+        databasePool = new Pool({
+            connectionString: process.env.DATABASE_URL,
+            max: 1,
+            idleTimeoutMillis: 10_000,
+            connectionTimeoutMillis: 5_000
+        });
+    }
+    return databasePool;
+}
+
+async function updateDatabaseState(update) {
+    const pool = await getDatabasePool();
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const result = await client.query(
+            'SELECT users, reset_tokens FROM travelxv2_auth_state WHERE singleton = TRUE FOR UPDATE'
+        );
+        if (!result.rows[0]) throw new Error('TravelX database is not initialized; run npm run db:migrate.');
+        const state = result.rows[0];
+        const value = await update(state);
+        await client.query(
+            `UPDATE travelxv2_auth_state
+             SET users = $1::jsonb, reset_tokens = $2::jsonb, updated_at = NOW()
+             WHERE singleton = TRUE`,
+            [JSON.stringify(state.users), JSON.stringify(state.reset_tokens)]
+        );
+        await client.query('COMMIT');
+        return value;
+    } catch (error) {
+        await client.query('ROLLBACK');
+        if (error.code === '42P01') {
+            throw new HttpError(503, 'Login database is missing its schema. Run npm run db:migrate.');
+        }
+        throw error;
+    } finally {
+        client.release();
+    }
+}
+
+async function saveResetToken(token, reset) {
+    if (!DATABASE_ENABLED) {
+        resetTokens.set(token, reset);
+        return;
+    }
+    await updateDatabaseState(state => {
+        state.reset_tokens[token] = reset;
+    });
+}
+
+async function readResetToken(token) {
+    if (!DATABASE_ENABLED) return resetTokens.get(token);
+    const pool = await getDatabasePool();
+    let result;
+    try {
+        result = await pool.query(
+            'SELECT reset_tokens -> $1 AS reset FROM travelxv2_auth_state WHERE singleton = TRUE',
+            [token]
+        );
+    } catch (error) {
+        if (error.code === '42P01') {
+            throw new HttpError(503, 'Login database is missing its schema. Run npm run db:migrate.');
+        }
+        throw error;
+    }
+    return result.rows[0]?.reset || undefined;
+}
+
+async function deleteResetToken(token) {
+    if (!DATABASE_ENABLED) {
+        resetTokens.delete(token);
+        return;
+    }
+    await updateDatabaseState(state => {
+        delete state.reset_tokens[token];
+    });
 }
 
 function normalizeEmail(value) {
@@ -138,6 +248,20 @@ function sessionToken(request) {
 
 async function createSession(email, rememberMe = false) {
     const token = crypto.randomBytes(32).toString('hex');
+    if (DATABASE_ENABLED) {
+        await updateUsers(users => {
+            const user = users.find(item => normalizeEmail(item.email) === email);
+            if (!user) throw new HttpError(401, 'Please sign in again to continue.');
+            const now = Date.now();
+            user.sessions = (user.sessions || []).filter(item => item.expiresAt > now);
+            user.sessions.push({
+                tokenHash: crypto.createHash('sha256').update(token).digest('hex'),
+                expiresAt: now + (rememberMe ? SESSION_TTL_MS : TEMP_SESSION_TTL_MS)
+            });
+        });
+        const maxAge = rememberMe ? `; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}` : '';
+        return `travelx_session=${token}; HttpOnly; SameSite=Strict; Path=/${maxAge}; Secure`;
+    }
     if (rememberMe) {
         await updateUsers(users => {
             const user = users.find(item => normalizeEmail(item.email) === email);
@@ -224,6 +348,9 @@ async function login(body, response) {
 }
 
 async function requestPasswordReset(body, response) {
+    if (DATABASE_ENABLED) {
+        throw new HttpError(501, 'Password reset email delivery is not configured.');
+    }
     const email = normalizeEmail(body.email);
     if (!validEmail(email)) throw new HttpError(400, 'Enter a valid email address.');
     const users = await readUsers();
@@ -232,16 +359,19 @@ async function requestPasswordReset(body, response) {
         return;
     }
     const token = crypto.randomBytes(32).toString('hex');
-    resetTokens.set(token, { email, expiresAt: Date.now() + RESET_TTL_MS });
+    await saveResetToken(token, { email, expiresAt: Date.now() + RESET_TTL_MS });
     sendJson(response, 200, { token });
 }
 
 async function resetPassword(body, response) {
+    if (DATABASE_ENABLED) {
+        throw new HttpError(501, 'Password reset email delivery is not configured.');
+    }
     const token = String(body.token || '');
     const password = String(body.password || '');
-    const reset = resetTokens.get(token);
+    const reset = await readResetToken(token);
     if (!reset || reset.expiresAt <= Date.now()) {
-        resetTokens.delete(token);
+        await deleteResetToken(token);
         throw new HttpError(400, 'This reset link is invalid or expired.');
     }
     if (password.length < 8) throw new HttpError(400, 'Choose a password with at least 8 characters.');
@@ -252,7 +382,7 @@ async function resetPassword(body, response) {
         Object.assign(user, credentials);
         delete user.password;
     });
-    resetTokens.delete(token);
+    await deleteResetToken(token);
     sendJson(response, 200, { success: true });
 }
 
@@ -391,7 +521,7 @@ async function serveStatic(request, response, pathname) {
     }
 }
 
-const server = http.createServer(async (request, response) => {
+async function handleRequest(request, response) {
     try {
         const pathname = new URL(request.url, 'http://127.0.0.1').pathname;
         if (pathname.startsWith('/api/')) {
@@ -409,9 +539,13 @@ const server = http.createServer(async (request, response) => {
         if (!response.headersSent) sendJson(response, status, { error: status === 500 ? 'The local data server could not complete the request.' : error.message });
         else response.destroy(error);
     }
-});
+}
 
-server.listen(PORT, '127.0.0.1', () => {
-    console.log(`TravelX is running at http://127.0.0.1:${PORT}/`);
-    console.log('Account data is stored in Front-end/data/users.json and mirrored in browser localStorage.');
-});
+if (require.main === module) {
+    http.createServer(handleRequest).listen(PORT, '127.0.0.1', () => {
+        console.log(`TravelX is running at http://127.0.0.1:${PORT}/`);
+        console.log('Account data is stored in Front-end/data/users.json and mirrored in browser localStorage.');
+    });
+}
+
+module.exports = handleRequest;

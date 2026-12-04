@@ -18,4 +18,23 @@ The Node server exposes the local authentication API and serves the website. It 
 
 The destination and trip catalogs are read from JSON files in `Front-end/data/`. `users.json` is the writable account store for the local server. Account-dependent data is synchronized to it when the server is running; browser LocalStorage acts as the local UI/session mirror. Newsletter subscriptions and theme preferences remain in LocalStorage.
 
-This is a local presentation/demo server, not production authentication. It is bound to the local machine, does not send password-reset emails, and does not process payments. Do not expose it to the public internet or use real credentials.
+The local JSON-backed server does not send password-reset emails or process
+payments. The Vercel deployment uses Postgres for account and session storage.
+
+## Deploy on Vercel
+
+Vercel serves the static site and routes `/api/*` to the serverless handler.
+Serverless instances do not have persistent local files, so deployed account
+data is stored in Postgres instead of `users.json`. The Neon project `frontend`
+has a dedicated `travelxv2` branch for this deployment.
+
+1. Set `DATABASE_URL_UNPOOLED` locally to the direct Postgres connection string
+   and run `npm install`, then `npm run db:migrate`.
+2. Add `DATABASE_URL` to the Vercel project's Production and Preview
+   environment variables, using the pooled connection string for the Neon
+   `travelxv2` branch. Keep both connection strings private.
+3. Redeploy the Vercel project. New users should register again; local
+   `users.json` data is intentionally not uploaded.
+
+Password reset is disabled in the hosted API until an email delivery provider
+is configured; it remains available only in the local demo server.
