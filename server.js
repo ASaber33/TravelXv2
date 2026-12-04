@@ -556,7 +556,7 @@ async function handleRequest(request, response) {
         }
         await serveStatic(request, response, pathname);
     } catch (error) {
-        const status = error instanceof HttpError ? error.status : 500;
+        const status = error instanceof HttpError || error instanceof PasswordResetEmailError ? error.status : 500;
         if (status === 500) console.error('TravelX local server error:', error);
         if (!response.headersSent) sendJson(response, status, { error: status === 500 ? 'The local data server could not complete the request.' : error.message });
         else response.destroy(error);
