@@ -3,6 +3,11 @@ const fsSync = require('node:fs');
 const fs = require('node:fs/promises');
 const http = require('node:http');
 const path = require('node:path');
+const {
+    PasswordResetEmailError,
+    sendPasswordResetEmail,
+    validatePasswordResetEmailConfig
+} = require('./password-reset-email');
 
 const ROOT = __dirname;
 const USERS_FILE = path.join(ROOT, 'Front-end', 'data', 'users.json');
@@ -348,14 +353,34 @@ async function login(body, response) {
 }
 
 async function requestPasswordReset(body, response) {
-    if (DATABASE_ENABLED) {
-        throw new HttpError(501, 'Password reset email delivery is not configured.');
-    }
     const email = normalizeEmail(body.email);
     if (!validEmail(email)) throw new HttpError(400, 'Enter a valid email address.');
+    if (DATABASE_ENABLED) validatePasswordResetEmailConfig();
     const users = await readUsers();
-    if (!users.some(user => normalizeEmail(user.email) === email)) {
-        sendJson(response, 200, { token: null });
+    const userExists = users.some(user => normalizeEmail(user.email) === email);
+
+    if (DATABASE_ENABLED) {
+        if (!userExists) {
+            sendJson(response, 200, { success: true });
+            return;
+        }
+        const token = crypto.randomBytes(32).toString('hex');
+        await saveResetToken(token, { email, expiresAt: Date.now() + RESET_TTL_MS });
+        try {
+            await sendPasswordResetEmail(email, token);
+        } catch (error) {
+            await deleteResetToken(token);
+            if (error instanceof PasswordResetEmailError) {
+                throw new HttpError(error.status, error.message);
+            }
+            throw error;
+        }
+        sendJson(response, 200, { success: true });
+        return;
+    }
+
+    if (!userExists) {
+        sendJson(response, 200, { success: true });
         return;
     }
     const token = crypto.randomBytes(32).toString('hex');
@@ -364,9 +389,6 @@ async function requestPasswordReset(body, response) {
 }
 
 async function resetPassword(body, response) {
-    if (DATABASE_ENABLED) {
-        throw new HttpError(501, 'Password reset email delivery is not configured.');
-    }
     const token = String(body.token || '');
     const password = String(body.password || '');
     const reset = await readResetToken(token);

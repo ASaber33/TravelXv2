@@ -241,8 +241,7 @@ export async function authenticate(form, register) {
 }
 
 export async function sendPasswordReset(email) {
-    const result = await apiRequest('/api/auth/forgot-password', { email });
-    return result.token ? { token: result.token } : null;
+    return apiRequest('/api/auth/forgot-password', { email });
 }
 
 export async function completePasswordReset(token, password) {

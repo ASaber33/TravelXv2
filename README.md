@@ -36,5 +36,14 @@ has a dedicated `travelxv2` branch for this deployment.
 3. Redeploy the Vercel project. New users should register again; local
    `users.json` data is intentionally not uploaded.
 
-Password reset is disabled in the hosted API until an email delivery provider
-is configured; it remains available only in the local demo server.
+4. Configure password-reset email delivery through Resend:
+   - Add and verify a domain you own in Resend, then create an API key.
+   - Add `RESEND_API_KEY`, `EMAIL_FROM`, and `APP_BASE_URL` to the Vercel
+     project's Production environment. `EMAIL_FROM` must use the verified
+     domain, and `APP_BASE_URL` should be `https://travelxv2-lohq.vercel.app`
+     (or the production domain configured for the site).
+   - Redeploy after saving the variables. Do not put the API key in frontend
+     code or share it in chat.
+
+Password reset links expire after 30 minutes. The local demo server continues
+to show a reset link on the page instead of sending email.

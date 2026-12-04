@@ -365,16 +365,16 @@ bootstrapTravelX().catch(error => {
             button.disabled = true;
             message.hidden = true;
             if (resetLink) resetLink.hidden = true;
-            formFeedback(message, 'Preparing a local password reset link…', 'neutral');
+            formFeedback(message, 'Sending password reset link…', 'neutral');
             message.hidden = false;
             try {
                 const result = await sendPasswordReset(new FormData(form).get('email'));
-                if (result && resetLink) {
+                if (result.token && resetLink) {
                     resetLink.href = link('reset-password.html') + '?token=' + encodeURIComponent(result.token);
                     resetLink.hidden = false;
                     formFeedback(message, 'Your local password reset link is ready.', 'success');
                 } else {
-                    formFeedback(message, 'No local account matches this email address.', 'error');
+                    formFeedback(message, 'If an account exists for this email, a reset link is on its way.', 'success');
                 }
             } catch (error) {
                 formFeedback(message, error.message, 'error');
@@ -879,9 +879,9 @@ bootstrapTravelX().catch(error => {
             formFeedback(message, 'Sending reset link…', 'neutral');
             try {
                 const result = await sendPasswordReset(user.email);
-                formFeedback(message, result ? 'Your local password reset link is ready.' : 'If an account exists for this email, a reset link is on its way.');
+                formFeedback(message, result.token ? 'Your local password reset link is ready.' : 'If an account exists for this email, a reset link is on its way.');
                 const resetLink = $('#profile-reset-link');
-                if (result && resetLink) {
+                if (result.token && resetLink) {
                     resetLink.href = link('reset-password.html') + '?token=' + encodeURIComponent(result.token);
                     resetLink.hidden = false;
                 }
